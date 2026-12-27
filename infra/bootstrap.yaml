@@ -1,0 +1,154 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: AlMualim one-time setup. Lets this GitHub repository deploy the site without any stored AWS keys, and emails you if costs appear.
+
+Parameters:
+  AdminEmail:
+    Type: String
+    Description: Email for the site's first admin login and for cost alerts
+    AllowedPattern: '[^@\s]+@[^@\s]+\.[^@\s]+'
+  GitHubSubject:
+    Type: String
+    Description: Leave as is. Only the main branch of Saad888/AlMualim-V2 (matched by permanent GitHub IDs) may deploy.
+    Default: repo:Saad888@50040441/AlMualim-V2@1514069738:ref:refs/heads/main
+
+Resources:
+  AdminEmailParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /almualim/admin-email
+      Type: String
+      Value: !Ref AdminEmail
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: almualim-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: 2, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AdminEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AdminEmail }]
+
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      LifecycleConfiguration:
+        Rules: [{ Id: expire-old-builds, Status: Enabled, ExpirationInDays: 180 }]
+
+  ArtifactBucketParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /almualim/artifact-bucket
+      Type: String
+      Value: !Ref ArtifactBucket
+
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  # The most any role created by a deployment can ever do, whatever its own policy says.
+  RoleBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: almualim-boundary
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [s3:GetObject, s3:PutObject]
+            Resource: arn:aws:s3:::almualim-*/*
+          - Effect: Allow
+            Action: [logs:CreateLogStream, logs:PutLogEvents]
+            Resource: !Sub arn:aws:logs:*:${AWS::AccountId}:log-group:/aws/lambda/almualim-*
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: almualim-github-deploy
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHubProvider }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Ref GitHubSubject
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: Stacks
+                Effect: Allow
+                Action: cloudformation:*
+                Resource:
+                  - !Sub arn:aws:cloudformation:us-east-1:${AWS::AccountId}:stack/almualim-dns/*
+                  - !Sub arn:aws:cloudformation:us-east-1:${AWS::AccountId}:stack/almualim-site/*
+              - Sid: StackHelpers
+                Effect: Allow
+                Action: [cloudformation:ValidateTemplate, cloudformation:GetTemplateSummary]
+                Resource: '*'
+              - Sid: Buckets
+                Effect: Allow
+                Action: s3:*
+                Resource:
+                  - arn:aws:s3:::almualim-*
+                  - arn:aws:s3:::almualim-*/*
+                  - !GetAtt ArtifactBucket.Arn
+                  - !Sub ${ArtifactBucket.Arn}/*
+              - Sid: KeepHistory
+                Effect: Deny
+                Action: [s3:DeleteObjectVersion, s3:PutBucketAcl]
+                Resource: '*'
+              - Sid: Functions
+                Effect: Allow
+                Action: lambda:*
+                Resource: !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:almualim-*
+              - Sid: Logs
+                Effect: Allow
+                Action: logs:*
+                Resource: !Sub arn:aws:logs:us-east-1:${AWS::AccountId}:log-group:/aws/lambda/almualim-*
+              - Sid: LogList
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: '*'
+              - Sid: WebServices
+                Effect: Allow
+                Action: [cloudfront:*, apigateway:*, cognito-idp:*, acm:*, route53:*]
+                Resource: '*'
+              - Sid: Settings
+                Effect: Allow
+                Action: [ssm:GetParameter, ssm:GetParameters]
+                Resource: !Sub arn:aws:ssm:us-east-1:${AWS::AccountId}:parameter/almualim/*
+              - Sid: CreateLimitedRoles
+                Effect: Allow
+                Action: [iam:CreateRole, iam:PutRolePolicy, iam:DeleteRolePolicy, iam:PutRolePermissionsBoundary]
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/almualim-site-*
+                Condition:
+                  StringEquals: { iam:PermissionsBoundary: !Ref RoleBoundary }
+              - Sid: ManageLimitedRoles
+                Effect: Allow
+                Action: [iam:GetRole, iam:GetRolePolicy, iam:ListRolePolicies, iam:ListAttachedRolePolicies, iam:DeleteRole, iam:TagRole, iam:UntagRole]
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/almualim-site-*
+              - Sid: PassLimitedRoles
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/almualim-site-*
+                Condition:
+                  StringEquals: { iam:PassedToService: lambda.amazonaws.com }
+
+Outputs:
+  DeployRoleArn:
+    Description: Save this in GitHub as the repository secret AWS_ROLE_ARN
+    Value: !GetAtt DeployRole.Arn

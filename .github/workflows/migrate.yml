@@ -1,0 +1,32 @@
+name: Migrate notes
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to do
+        type: choice
+        default: check only
+        options: [check only, copy, copy and replace]
+  push: # re-check against the old site whenever the migration code changes (never copies)
+    paths: [scripts/migrate.mjs, .github/workflows/migrate.yml]
+permissions: { contents: read, id-token: write }
+concurrency: { group: aws, cancel-in-progress: false }
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - if: inputs.mode != 'copy' && inputs.mode != 'copy and replace'
+        run: npm run migrate
+      - if: inputs.mode == 'copy' || inputs.mode == 'copy and replace'
+        uses: aws-actions/configure-aws-credentials@v6
+        with: { role-to-assume: '${{ secrets.AWS_ROLE_ARN }}', aws-region: us-east-1 }
+      - if: inputs.mode == 'copy' || inputs.mode == 'copy and replace'
+        env: { REPLACE: "${{ inputs.mode == 'copy and replace' && '--replace' || '' }}" }
+        run: |
+          bucket=$(aws cloudformation describe-stacks --stack-name almualim-site --query "Stacks[0].Outputs[?OutputKey=='ContentBucket'].OutputValue" --output text)
+          npm run migrate -- --bucket "$bucket" $REPLACE

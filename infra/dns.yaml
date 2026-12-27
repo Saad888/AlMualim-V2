@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: AlMualim DNS. Starts as a copy of the records at Squarespace, pointing at Render.
+
+Parameters:
+  LiveTarget:
+    Type: String
+    Default: render
+    AllowedValues: [render, cloudfront]
+  DistributionDomain:
+    Type: String
+    Default: ''
+
+Conditions:
+  OnCloudFront: !Equals [!Ref LiveTarget, cloudfront]
+
+Resources:
+  Zone:
+    Type: AWS::Route53::HostedZone
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: almualim.ca
+
+  Apex:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref Zone
+      Name: almualim.ca
+      Type: A
+      TTL: !If [OnCloudFront, !Ref AWS::NoValue, '300']
+      ResourceRecords: !If [OnCloudFront, !Ref AWS::NoValue, [216.24.57.1]]
+      AliasTarget: !If
+        - OnCloudFront
+        - { DNSName: !Ref DistributionDomain, HostedZoneId: Z2FDTNDATAQYW2 } # fixed ID AWS uses for all of CloudFront
+        - !Ref AWS::NoValue
+
+  ApexIPv6:
+    Type: AWS::Route53::RecordSet
+    Condition: OnCloudFront
+    Properties:
+      HostedZoneId: !Ref Zone
+      Name: almualim.ca
+      Type: AAAA
+      AliasTarget: { DNSName: !Ref DistributionDomain, HostedZoneId: Z2FDTNDATAQYW2 }
+
+  Www:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref Zone
+      Name: www.almualim.ca
+      Type: CNAME
+      TTL: '300'
+      ResourceRecords: [!If [OnCloudFront, !Ref DistributionDomain, tfd11-almualim.onrender.com]]
+
+  # Keeps the existing Google Search Console ownership check working.
+  GoogleVerification:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref Zone
+      Name: xrdtsafkg53l.almualim.ca
+      Type: CNAME
+      TTL: '3600'
+      ResourceRecords: [gv-f6d75j45qp5ulz.dv.googlehosted.com]
+
+  # Nobody uses email on this domain. These say so publicly, which stops others sending mail as @almualim.ca.
+  NoIncomingMail:
+    Type: AWS::Route53::RecordSet
+    Properties: { HostedZoneId: !Ref Zone, Name: almualim.ca, Type: MX, TTL: '3600', ResourceRecords: ['0 .'] }
+  NoOutgoingMail:
+    Type: AWS::Route53::RecordSet
+    Properties: { HostedZoneId: !Ref Zone, Name: almualim.ca, Type: TXT, TTL: '3600', ResourceRecords: ['"v=spf1 -all"'] }
+  RejectFakeMail:
+    Type: AWS::Route53::RecordSet
+    Properties: { HostedZoneId: !Ref Zone, Name: _dmarc.almualim.ca, Type: TXT, TTL: '3600', ResourceRecords: ['"v=DMARC1; p=reject;"'] }
+
+Outputs:
+  ZoneId: { Value: !Ref Zone }
+  NameServers:
+    Description: Enter these four at Squarespace when switching DNS to AWS
+    Value: !Join [' ', !GetAtt Zone.NameServers]

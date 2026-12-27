@@ -1,0 +1,148 @@
+.list {
+    width           : 100%;
+    height          : 50px;
+    background-color: #01250d;
+    margin          : 5px 0;
+    padding         : 0 20px;
+    border-radius   : 2px;
+    cursor          : pointer;
+    box-sizing      : border-box;
+    display         : flex;
+    justify-content : space-between;
+    align-items     : center;
+}
+
+.title {
+    line-height  : 50px;
+    font-size    : 20px;
+    font-weight  : 300;
+    overflow     : hidden;
+    width        : 100%;
+    overflow     : hidden;
+    white-space  : nowrap;
+    text-overflow: ellipsis;
+}
+
+.icon {
+    height     : 100%;
+    display    : flex;
+    align-items: center;
+}
+
+.docIcon {
+    height         : 100%;
+    width          : 20px;
+    margin-right   : 20px;
+    box-sizing     : border-box;
+    display        : flex;
+    align-items    : center;
+    justify-content: center;
+}
+
+.icon_img {
+    height             : 50%;
+    width              : 20px;
+    background-image   : url('/static/img/arrow-right.svg');
+    background-position: center;
+    background-repeat  : no-repeat;
+    background-size    : contain;
+}
+
+.icon_arrow {
+    font-size: 20px;
+}
+
+.formGroup {
+    display              : grid;
+    grid-template-columns: auto auto;
+    column-gap           : 20px;
+}
+
+.surah_list {
+    display              : grid !important;
+    grid-template-columns: auto 1fr auto auto !important;
+    column-gap           : 15px !important;
+}
+
+.surah_id {
+    line-height: 50px;
+    font-size  : 22px;
+    font-weight: 700;
+    color      : #FFFA8D;
+    font-style : italic;
+    text-align : center;
+    width      : 70px;
+}
+
+.surah_name_mobile {
+    display: none;
+}
+
+.surah_name {
+    line-height: 50px;
+    font-size  : 21px;
+    font-weight: 300;
+    overflow   : hidden;
+}
+
+.surah_arabic {
+    line-height: 50px;
+    font-size  : 21px;
+    font-weight: 300;
+    font-family: 'Scheherazade New', serif;
+}
+
+.surah_ruku_title {
+    font-size: 21px;
+    margin   : 20px 0 10px 0;
+    color    : #FFFA8D;
+}
+
+@media only screen and (max-width: 900px) {
+    .formGroup {
+        display              : grid;
+        grid-template-columns: auto;
+        column-gap           : 20px;
+    }
+
+    .surah_name_mobile {
+        display    : block;
+        line-height: 50px;
+        font-size  : 18px;
+        font-weight: 300;
+        overflow   : hidden;
+    }
+
+    .surah_name {
+        display: none;
+    }
+
+    .surah_id {
+        line-height: 50px;
+        font-size  : 20px;
+        font-weight: 700;
+        color      : #FFFA8D;
+        font-style : italic;
+        text-align : center;
+        width      : 40px;
+    }
+
+    .surah_arabic {
+        opacity    : 0;
+        line-height: 50px;
+        font-size  : 1px;
+        font-weight: 300;
+        font-family: 'Scheherazade New', serif;
+    }
+
+    .title {
+        font-size    : 18px;
+    }
+}
+a.list {
+    color: white !important;
+}
+
+a.list:hover {
+    background-color: #02381a;
+}

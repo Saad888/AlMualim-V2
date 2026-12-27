@@ -1,0 +1,27 @@
+name: Deploy
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read, id-token: write }
+concurrency: { group: aws, cancel-in-progress: false }
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env: { AWS_ROLE_ARN: '${{ secrets.AWS_ROLE_ARN }}' }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - name: Stop here if AWS isn't connected yet
+        id: aws
+        run: |
+          if [ -n "$AWS_ROLE_ARN" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "Not deployed: the AWS_ROLE_ARN secret isn't set yet (see README)." | tee -a "$GITHUB_STEP_SUMMARY"; fi
+      - if: steps.aws.outputs.ready
+        uses: aws-actions/configure-aws-credentials@v6
+        with: { role-to-assume: '${{ secrets.AWS_ROLE_ARN }}', aws-region: us-east-1 }
+      - if: steps.aws.outputs.ready
+        run: scripts/deploy.sh
