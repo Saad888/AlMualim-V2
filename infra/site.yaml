@@ -28,7 +28,7 @@ Resources:
 
   ContentBucket: # the notes and PDFs: versioned, and kept even if this stack is deleted
     Type: AWS::S3::Bucket
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       BucketEncryption:
@@ -75,7 +75,7 @@ Resources:
   # ---------- Admin login ----------
   UserPool:
     Type: AWS::Cognito::UserPool
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       UserPoolName: almualim-admins
