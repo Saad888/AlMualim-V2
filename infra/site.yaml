@@ -111,8 +111,7 @@ Resources:
       AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
       UsernameAttributes: [email]
       AutoVerifiedAttributes: [email]
-      MfaConfiguration: 'ON'
-      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      MfaConfiguration: 'OFF' # deliberate: admins log in with an email and password only
       AccountRecoverySetting: { RecoveryMechanisms: [{ Name: verified_email, Priority: 1 }] }
       Policies: { PasswordPolicy: { MinimumLength: 12, TemporaryPasswordValidityDays: 7 } }
 

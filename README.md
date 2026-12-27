@@ -9,7 +9,7 @@ The website at [almualim.ca](https://almualim.ca): Islamic notes on Tafseer and 
 | Website (React, built with Vite) | S3 bucket, served through API Gateway and a small read-only Lambda function (`api/site.js`) |
 | Notes list (`data/library.json`) and PDFs | Second private S3 bucket. Every version is kept for a year |
 | Saving changes (`api/`) | A second Lambda function behind API Gateway, login required |
-| Admin login | Amazon Cognito, with two-step login and no public sign-up |
+| Admin login | Amazon Cognito, by email and password (12+ characters), with no public sign-up |
 | Visitor counts (`/admin/visitors`) | Daily totals in their own S3 bucket. No cookies, IP addresses or outside services |
 | DNS | Route 53 |
 
