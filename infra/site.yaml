@@ -113,7 +113,7 @@ Resources:
       AutoVerifiedAttributes: [email]
       MfaConfiguration: 'OFF' # deliberate: admins log in with an email and password only
       AccountRecoverySetting: { RecoveryMechanisms: [{ Name: verified_email, Priority: 1 }] }
-      Policies: { PasswordPolicy: { MinimumLength: 12, TemporaryPasswordValidityDays: 7 } }
+      Policies: { PasswordPolicy: { MinimumLength: 10, RequireLowercase: false, RequireUppercase: false, RequireNumbers: false, RequireSymbols: false, TemporaryPasswordValidityDays: 7 } }
 
   UserPoolDomain:
     Type: AWS::Cognito::UserPoolDomain
