@@ -5,13 +5,14 @@ Parameters:
   LiveTarget:
     Type: String
     Default: render
-    AllowedValues: [render, cloudfront]
-  DistributionDomain:
-    Type: String
-    Default: ''
+    AllowedValues: [render, aws]
+  ApexTarget: { Type: String, Default: '' }
+  ApexTargetZone: { Type: String, Default: '' }
+  WwwTarget: { Type: String, Default: '' }
 
 Conditions:
-  OnCloudFront: !Equals [!Ref LiveTarget, cloudfront]
+  OnAws: !Equals [!Ref LiveTarget, aws]
+  OnCloudFront: !And [!Condition OnAws, !Equals [!Ref ApexTargetZone, Z2FDTNDATAQYW2]]
 
 Resources:
   Zone:
@@ -27,11 +28,11 @@ Resources:
       HostedZoneId: !Ref Zone
       Name: almualim.ca
       Type: A
-      TTL: !If [OnCloudFront, !Ref AWS::NoValue, '300']
-      ResourceRecords: !If [OnCloudFront, !Ref AWS::NoValue, [216.24.57.1]]
+      TTL: !If [OnAws, !Ref AWS::NoValue, '300']
+      ResourceRecords: !If [OnAws, !Ref AWS::NoValue, [216.24.57.1]]
       AliasTarget: !If
-        - OnCloudFront
-        - { DNSName: !Ref DistributionDomain, HostedZoneId: Z2FDTNDATAQYW2 } # fixed ID AWS uses for all of CloudFront
+        - OnAws
+        - { DNSName: !Ref ApexTarget, HostedZoneId: !Ref ApexTargetZone }
         - !Ref AWS::NoValue
 
   ApexIPv6:
@@ -41,7 +42,7 @@ Resources:
       HostedZoneId: !Ref Zone
       Name: almualim.ca
       Type: AAAA
-      AliasTarget: { DNSName: !Ref DistributionDomain, HostedZoneId: Z2FDTNDATAQYW2 }
+      AliasTarget: { DNSName: !Ref ApexTarget, HostedZoneId: !Ref ApexTargetZone }
 
   Www:
     Type: AWS::Route53::RecordSet
@@ -50,7 +51,7 @@ Resources:
       Name: www.almualim.ca
       Type: CNAME
       TTL: '300'
-      ResourceRecords: [!If [OnCloudFront, !Ref DistributionDomain, tfd11-almualim.onrender.com]]
+      ResourceRecords: [!If [OnAws, !Ref WwwTarget, tfd11-almualim.onrender.com]]
 
   # Keeps the existing Google Search Console ownership check working.
   GoogleVerification:

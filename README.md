@@ -6,13 +6,15 @@ The website at [almualim.ca](https://almualim.ca): Islamic notes on Tafseer and 
 
 | Part | Where |
 |---|---|
-| Website (React, built with Vite) | Private S3 bucket, delivered by CloudFront |
+| Website (React, built with Vite) | S3 bucket, served through API Gateway and a small read-only Lambda function (`api/site.js`) |
 | Notes list (`data/library.json`) and PDFs | Second private S3 bucket. Every version is kept for a year |
-| Saving changes (`api/`) | One Lambda function behind API Gateway |
+| Saving changes (`api/`) | A second Lambda function behind API Gateway, login required |
 | Admin login | Amazon Cognito, with two-step login and no public sign-up |
 | DNS | Route 53 |
 
-There is no database and no server. Visitors only ever read files, so the public site keeps working even if the admin part breaks.
+There is no database and no server to maintain. The public pages and the admin part run separately, so one can break without the other.
+
+**CloudFront** (faster worldwide, more free downloads) is ready but switched off, because AWS must first verify the account for it. After that, set `CLOUDFRONT=true` in `infra/settings.env`.
 
 ## First-time setup
 
@@ -27,7 +29,7 @@ There is no database and no server. Visitors only ever read files, so the public
 1. Turn off DNSSEC at Squarespace and wait at least 24 hours.
 2. Replace the name servers at Squarespace with the four from the Deploy summary. Visitors still see the old site.
 3. Set `CUSTOM_DOMAIN=true` in `infra/settings.env` on `main`.
-4. When the new site is ready for visitors, set `LIVE_TARGET=cloudfront`. To go back, set it to `render`.
+4. When the new site is ready for visitors, set `LIVE_TARGET=aws`. To go back, set it to `render`.
 5. Later, transfer the registration to Route 53.
 
 ## Development

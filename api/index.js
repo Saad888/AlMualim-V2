@@ -1,6 +1,7 @@
-// Lambda entry point. API Gateway has already checked the login token before this runs.
+// Lambda entry points: `handler` saves changes (API Gateway has already checked the login), `site` serves the public pages.
 import { createRouter } from './router.js';
 import { createS3Store } from './s3-store.js';
+import { createSite } from './site.js';
 
 const route = createRouter(createS3Store(process.env.CONTENT_BUCKET));
 
@@ -21,3 +22,7 @@ export const handler = async (event) => {
   }
   return respond(await route({ method: event.requestContext.http.method, path: event.rawPath, body }));
 };
+
+export const site = createSite({
+  siteBucket: process.env.SITE_BUCKET, contentBucket: process.env.CONTENT_BUCKET, csp: process.env.PAGE_CSP,
+});

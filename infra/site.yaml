@@ -13,9 +13,14 @@ Parameters:
     Default: 'false'
     AllowedValues: ['true', 'false']
   ZoneId: { Type: String, Default: '' }
+  CloudFront: # off: API Gateway serves the site directly. on: CloudFront sits in front.
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
 
 Conditions:
   HasDomain: !Equals [!Ref CustomDomain, 'true']
+  HasCloudFront: !Equals [!Ref CloudFront, 'true']
 
 Resources:
   # ---------- Storage ----------
@@ -24,7 +29,11 @@ Resources:
     Properties:
       BucketEncryption:
         ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
-      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      PublicAccessBlockConfiguration: # only its scripts, styles and images are readable, and only while CloudFront is off
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: !If [HasCloudFront, true, false]
+        RestrictPublicBuckets: !If [HasCloudFront, true, false]
 
   ContentBucket: # the notes and PDFs: versioned, and kept even if this stack is deleted
     Type: AWS::S3::Bucket
@@ -48,11 +57,17 @@ Resources:
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
-          - Effect: Allow
-            Principal: { Service: cloudfront.amazonaws.com }
-            Action: s3:GetObject
-            Resource: !Sub ${SiteBucket.Arn}/*
-            Condition: { StringEquals: { AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}' } }
+          - !If
+            - HasCloudFront
+            - Effect: Allow
+              Principal: { Service: cloudfront.amazonaws.com }
+              Action: s3:GetObject
+              Resource: !Sub ${SiteBucket.Arn}/*
+              Condition: { StringEquals: { AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}' } }
+            - Effect: Allow
+              Principal: '*'
+              Action: s3:GetObject
+              Resource: [!Sub '${SiteBucket.Arn}/assets/*', !Sub '${SiteBucket.Arn}/static/*', !Sub '${SiteBucket.Arn}/favicon.ico']
 
   ContentBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -61,16 +76,19 @@ Resources:
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
-          - Effect: Allow
-            Principal: { Service: cloudfront.amazonaws.com }
-            Action: s3:GetObject
-            Resource: [!Sub '${ContentBucket.Arn}/data/*', !Sub '${ContentBucket.Arn}/files/*'] # not backups/
-            Condition: { StringEquals: { AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}' } }
           - Effect: Deny
             Principal: '*'
             Action: s3:*
             Resource: [!GetAtt ContentBucket.Arn, !Sub '${ContentBucket.Arn}/*']
             Condition: { Bool: { aws:SecureTransport: 'false' } }
+          - !If
+            - HasCloudFront
+            - Effect: Allow
+              Principal: { Service: cloudfront.amazonaws.com }
+              Action: s3:GetObject
+              Resource: [!Sub '${ContentBucket.Arn}/data/*', !Sub '${ContentBucket.Arn}/files/*'] # not backups/
+              Condition: { StringEquals: { AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}' } }
+            - !Ref AWS::NoValue
 
   # ---------- Admin login ----------
   UserPool:
@@ -110,10 +128,12 @@ Resources:
       IdTokenValidity: 8
       TokenValidityUnits: { AccessToken: hours, IdToken: hours }
       CallbackURLs:
-        - !Sub https://${Distribution.DomainName}/login
+        - !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com/login
+        - !If [HasCloudFront, !Sub 'https://${Distribution.DomainName}/login', !Ref AWS::NoValue]
         - !If [HasDomain, https://almualim.ca/login, !Ref AWS::NoValue]
       LogoutURLs:
-        - !Sub https://${Distribution.DomainName}/
+        - !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com/
+        - !If [HasCloudFront, !Sub 'https://${Distribution.DomainName}/', !Ref AWS::NoValue]
         - !If [HasDomain, https://almualim.ca/, !Ref AWS::NoValue]
 
   FirstAdmin:
@@ -162,17 +182,121 @@ Resources:
       Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
       Environment: { Variables: { CONTENT_BUCKET: !Ref ContentBucket } }
 
+  # ---------- Public pages ----------
+  SiteRole: # read-only
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !Ref RoleBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: site
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: [!Sub '${SiteBucket.Arn}/index.html', !Sub '${ContentBucket.Arn}/data/library.json', !Sub '${ContentBucket.Arn}/files/*']
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt SiteLogs.Arn
+
+  SiteLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /aws/lambda/almualim-site-pages, RetentionInDays: 30 }
+
+  SiteFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: SiteLogs
+    Properties:
+      FunctionName: almualim-site-pages
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Handler: index.site
+      MemorySize: 512
+      Timeout: 15
+      Role: !GetAtt SiteRole.Arn
+      Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
+      Environment:
+        Variables:
+          SITE_BUCKET: !Ref SiteBucket
+          CONTENT_BUCKET: !Ref ContentBucket
+          PAGE_CSP: !Sub >-
+            default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:;
+            frame-src 'self' blob: https://${ContentBucket}.s3.${AWS::Region}.amazonaws.com; connect-src 'self' https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
+            https://${ContentBucket}.s3.${AWS::Region}.amazonaws.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+
+  SitePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref SiteFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*
+
+  SiteIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref Api, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt SiteFunction.Arn, PayloadFormatVersion: '2.0' }
+  SiteRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref Api, RouteKey: $default, Target: !Sub 'integrations/${SiteIntegration}' }
+
+  AssetsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref Api, IntegrationType: HTTP_PROXY, IntegrationMethod: GET, IntegrationUri: !Sub 'https://${SiteBucket.RegionalDomainName}/assets/{proxy}', PayloadFormatVersion: '1.0' }
+  AssetsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref Api, RouteKey: 'GET /assets/{proxy+}', Target: !Sub 'integrations/${AssetsIntegration}' }
+  StaticIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref Api, IntegrationType: HTTP_PROXY, IntegrationMethod: GET, IntegrationUri: !Sub 'https://${SiteBucket.RegionalDomainName}/static/{proxy}', PayloadFormatVersion: '1.0' }
+  StaticRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref Api, RouteKey: 'GET /static/{proxy+}', Target: !Sub 'integrations/${StaticIntegration}' }
+  IconIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref Api, IntegrationType: HTTP_PROXY, IntegrationMethod: GET, IntegrationUri: !Sub 'https://${SiteBucket.RegionalDomainName}/favicon.ico', PayloadFormatVersion: '1.0' }
+  IconRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref Api, RouteKey: GET /favicon.ico, Target: !Sub 'integrations/${IconIntegration}' }
+
+  # ---------- Web address ----------
+  ApexDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: HasDomain
+    Properties:
+      DomainName: almualim.ca
+      DomainNameConfigurations: [{ CertificateArn: !Ref Certificate, EndpointType: REGIONAL, SecurityPolicy: TLS_1_2 }]
+  ApexMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: HasDomain
+    Properties: { ApiId: !Ref Api, DomainName: !Ref ApexDomain, Stage: !Ref ApiStage }
+  WwwDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: HasDomain
+    Properties:
+      DomainName: www.almualim.ca
+      DomainNameConfigurations: [{ CertificateArn: !Ref Certificate, EndpointType: REGIONAL, SecurityPolicy: TLS_1_2 }]
+  WwwMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: HasDomain
+    Properties: { ApiId: !Ref Api, DomainName: !Ref WwwDomain, Stage: !Ref ApiStage }
+
   Api:
     Type: AWS::ApiGatewayV2::Api
     Properties: { Name: almualim-site, ProtocolType: HTTP }
 
   ApiStage:
     Type: AWS::ApiGatewayV2::Stage
+    DependsOn: ApiRoute
     Properties:
       ApiId: !Ref Api
       StageName: $default
       AutoDeploy: true
-      DefaultRouteSettings: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 20 } # also caps what abuse could cost
+      DefaultRouteSettings: { ThrottlingRateLimit: 50, ThrottlingBurstLimit: 200 } # also limits what abuse could cost
+      RouteSettings:
+        ANY /api/{proxy+}: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 20 }
 
   ApiAuthorizer:
     Type: AWS::ApiGatewayV2::Authorizer
@@ -189,7 +313,7 @@ Resources:
     Type: AWS::ApiGatewayV2::Integration
     Properties: { ApiId: !Ref Api, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt ApiFunction.Arn, PayloadFormatVersion: '2.0' }
 
-  ApiRoute: # the only route, so nothing can be reached without logging in
+  ApiRoute: # everything that can change content goes through here, and needs a login
     Type: AWS::ApiGatewayV2::Route
     Properties:
       ApiId: !Ref Api
@@ -206,7 +330,7 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*
 
-  # ---------- Delivery ----------
+  # ---------- CloudFront (only when switched on) ----------
   Certificate:
     Type: AWS::CertificateManager::Certificate
     Condition: HasDomain
@@ -220,11 +344,13 @@ Resources:
 
   BucketAccess:
     Type: AWS::CloudFront::OriginAccessControl
+    Condition: HasCloudFront
     Properties:
       OriginAccessControlConfig: { Name: !Sub '${AWS::StackName}-s3', OriginAccessControlOriginType: s3, SigningBehavior: always, SigningProtocol: sigv4 }
 
   PageRouter: # sends page addresses like /surah/2 to the app, and www to the main address
     Type: AWS::CloudFront::Function
+    Condition: HasCloudFront
     Properties:
       Name: !Sub ${AWS::StackName}-router
       AutoPublish: true
@@ -241,6 +367,7 @@ Resources:
 
   PageHeaders:
     Type: AWS::CloudFront::ResponseHeadersPolicy
+    Condition: HasCloudFront
     Properties:
       ResponseHeadersPolicyConfig:
         Name: !Sub ${AWS::StackName}-pages
@@ -253,11 +380,12 @@ Resources:
             Override: true
             ContentSecurityPolicy: !Sub >-
               default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:;
-              frame-src 'self' blob:; connect-src 'self' https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
+              frame-src 'self' blob: https://${ContentBucket}.s3.${AWS::Region}.amazonaws.com; connect-src 'self' https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
               https://${ContentBucket}.s3.${AWS::Region}.amazonaws.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 
   FileHeaders: # PDFs are shown inside our own pages, so framing by this site is allowed
     Type: AWS::CloudFront::ResponseHeadersPolicy
+    Condition: HasCloudFront
     Properties:
       ResponseHeadersPolicyConfig:
         Name: !Sub ${AWS::StackName}-files
@@ -268,6 +396,7 @@ Resources:
 
   Distribution:
     Type: AWS::CloudFront::Distribution
+    Condition: HasCloudFront
     Properties:
       DistributionConfig:
         Enabled: true
@@ -315,6 +444,9 @@ Resources:
 Outputs:
   SiteBucket: { Value: !Ref SiteBucket }
   ContentBucket: { Value: !Ref ContentBucket }
-  DistributionDomain: { Value: !GetAtt Distribution.DomainName }
+  TestAddress: { Value: !If [HasCloudFront, !Sub 'https://${Distribution.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com'] }
+  ApexTarget: { Condition: HasDomain, Value: !If [HasCloudFront, !GetAtt Distribution.DomainName, !GetAtt ApexDomain.RegionalDomainName] }
+  ApexTargetZone: { Condition: HasDomain, Value: !If [HasCloudFront, Z2FDTNDATAQYW2, !GetAtt ApexDomain.RegionalHostedZoneId] } # Z2FD... is all of CloudFront
+  WwwTarget: { Condition: HasDomain, Value: !If [HasCloudFront, !GetAtt Distribution.DomainName, !GetAtt WwwDomain.RegionalDomainName] }
   LoginDomain: { Value: !Sub 'https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com' }
   LoginClientId: { Value: !Ref UserPoolClient }
