@@ -10,6 +10,7 @@ The website at [almualim.ca](https://almualim.ca): Islamic notes on Tafseer and 
 | Notes list (`data/library.json`) and PDFs | Second private S3 bucket. Every version is kept for a year |
 | Saving changes (`api/`) | A second Lambda function behind API Gateway, login required |
 | Admin login | Amazon Cognito, with two-step login and no public sign-up |
+| Visitor counts (`/admin/visitors`) | Daily totals in their own S3 bucket. No cookies, IP addresses or outside services |
 | DNS | Route 53 |
 
 There is no database and no server to maintain. The public pages and the admin part run separately, so one can break without the other.

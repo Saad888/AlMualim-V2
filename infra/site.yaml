@@ -50,6 +50,15 @@ Resources:
       CorsConfiguration: # uploads are protected by one-time signed links, not by origin
         CorsRules: [{ AllowedMethods: [POST], AllowedOrigins: ['*'], AllowedHeaders: ['*'], MaxAge: 3600 }]
 
+  StatsBucket: # daily visit counts only. Separate from the content so counting can never touch the notes
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+
   SiteBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -161,6 +170,9 @@ Resources:
                 Action: [s3:GetObject, s3:PutObject]
                 Resource: [!Sub '${ContentBucket.Arn}/data/library.json', !Sub '${ContentBucket.Arn}/files/*']
               - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${StatsBucket.Arn}/days/*'
+              - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt ApiLogs.Arn
 
@@ -180,10 +192,10 @@ Resources:
       Timeout: 15
       Role: !GetAtt ApiRole.Arn
       Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
-      Environment: { Variables: { CONTENT_BUCKET: !Ref ContentBucket } }
+      Environment: { Variables: { CONTENT_BUCKET: !Ref ContentBucket, STATS_BUCKET: !Ref StatsBucket } }
 
   # ---------- Public pages ----------
-  SiteRole: # read-only
+  SiteRole: # can read what's public, and add to the visit counts
     Type: AWS::IAM::Role
     Properties:
       PermissionsBoundary: !Ref RoleBoundaryArn
@@ -198,6 +210,9 @@ Resources:
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: [!Sub '${SiteBucket.Arn}/index.html', !Sub '${ContentBucket.Arn}/data/library.json', !Sub '${ContentBucket.Arn}/files/*']
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub '${StatsBucket.Arn}/days/*'
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt SiteLogs.Arn
@@ -222,6 +237,7 @@ Resources:
         Variables:
           SITE_BUCKET: !Ref SiteBucket
           CONTENT_BUCKET: !Ref ContentBucket
+          STATS_BUCKET: !Ref StatsBucket
           PAGE_CSP: !Sub >-
             default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:;
             frame-src 'self' blob: https://${ContentBucket}.s3.${AWS::Region}.amazonaws.com; connect-src 'self' https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
@@ -241,6 +257,10 @@ Resources:
   SiteRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties: { ApiId: !Ref Api, RouteKey: $default, Target: !Sub 'integrations/${SiteIntegration}' }
+
+  VisitRoute: # its own route so it can have a lower limit
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref Api, RouteKey: POST /visit, Target: !Sub 'integrations/${SiteIntegration}' }
 
   AssetsIntegration:
     Type: AWS::ApiGatewayV2::Integration
@@ -289,13 +309,14 @@ Resources:
 
   ApiStage:
     Type: AWS::ApiGatewayV2::Stage
-    DependsOn: ApiRoute
+    DependsOn: [ApiRoute, VisitRoute]
     Properties:
       ApiId: !Ref Api
       StageName: $default
       AutoDeploy: true
       DefaultRouteSettings: { ThrottlingRateLimit: 50, ThrottlingBurstLimit: 200 } # also limits what abuse could cost
       RouteSettings:
+        POST /visit: { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 20 }
         ANY /api/{proxy+}: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 20 }
 
   ApiAuthorizer:
@@ -434,6 +455,12 @@ Resources:
             Compress: true
             CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
             ResponseHeadersPolicyId: !Ref FileHeaders
+          - PathPattern: /visit
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
           - PathPattern: /api/*
             TargetOriginId: api
             ViewerProtocolPolicy: https-only

@@ -12,7 +12,7 @@ export const fileNameFor = (original) => {
 // `store` is S3 in production and a local folder in development:
 //   read() -> { library, etag }      write(library, etag) -> false if someone else saved first
 //   createUpload(key)                fileExists(key)
-export const createRouter = (store) => {
+export const createRouter = (store, stats) => {
   const change = async (mutate) => {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const { library, etag } = await store.read();
@@ -35,6 +35,8 @@ export const createRouter = (store) => {
       switch (route) {
         case 'GET /api/library':
           return { status: 200, body: (await store.read()).library };
+        case 'GET /api/stats':
+          return { status: 200, body: { days: await stats.recent() } };
         case 'POST /api/uploads': {
           const key = `files/${randomUUID()}/${fileNameFor(body?.name)}`;
           return { status: 201, body: { file: `/${key}`, ...(await store.createUpload(key)) } };

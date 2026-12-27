@@ -5,10 +5,11 @@ import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { FILE_PATTERN } from './library.js';
 import { LIBRARY_KEY } from './s3-store.js';
+import { countedPage, isBot } from './stats.js';
 
 const PDF_LINK_SECONDS = 3600;
 
-export const createSite = ({ siteBucket, contentBucket, csp, client = new S3Client({}) }) => {
+export const createSite = ({ siteBucket, contentBucket, csp, stats, client = new S3Client({}) }) => {
   const security = {
     'strict-transport-security': 'max-age=31536000',
     'x-content-type-options': 'nosniff',
@@ -33,9 +34,34 @@ export const createSite = ({ siteBucket, contentBucket, csp, client = new S3Clie
     };
   };
 
+  let known = { until: 0 };
+  const library = async () => {
+    if (known.until < Date.now()) {
+      const object = await client.send(new GetObjectCommand({ Bucket: contentBucket, Key: LIBRARY_KEY }));
+      known = { until: Date.now() + 300_000, library: JSON.parse(await object.Body.transformToString()) };
+    }
+    return known.library;
+  };
+
+  const recordVisit = async (event) => {
+    if (isBot(event.headers?.['user-agent']) || !event.body || event.body.length > 1000) return reply(204);
+    try {
+      const { path, first } = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString() : event.body) ?? {};
+      const page = countedPage(path, await library());
+      if (page && !(await stats.record(page, first === true))) return reply(503);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) { // the page ignores this reply, so visitors never notice
+        console.error(err);
+        return reply(500);
+      }
+    }
+    return reply(204);
+  };
+
   return async (event) => {
     const path = event.rawPath;
     const { domainName, http: { method } } = event.requestContext;
+    if (method === 'POST' && path === '/visit') return recordVisit(event);
     if (!['GET', 'HEAD'].includes(method)) return reply(405);
     if (domainName === 'www.almualim.ca')
       return reply(301, { location: `https://almualim.ca${path}${event.rawQueryString ? `?${event.rawQueryString}` : ''}` });

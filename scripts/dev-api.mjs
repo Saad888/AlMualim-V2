@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createRouter } from '../api/router.js';
+import { addVisit, countedPage, dayOf, recentDays, STATS_DAYS } from '../api/stats.js';
 
 const readBody = async (req) => {
   const chunks = [];
@@ -29,7 +30,10 @@ export const devApi = (dir = process.env.LOCAL_DATA ?? '.local-data') => {
     async createUpload(key) { return { url: '/dev-upload', fields: { key } }; },
     async fileExists(key) { return existsSync(join(root, key)); },
   };
-  const route = createRouter(store);
+  const visits = {};
+  const emptyDay = { views: 0, visitors: 0, pages: {} };
+  const stats = { async recent() { return recentDays(STATS_DAYS).map(day => ({ day, ...(visits[day] ?? emptyDay) })); } };
+  const route = createRouter(store, stats);
 
   const middleware = async (req, res, next) => {
     const { pathname } = new URL(req.url, 'http://localhost');
@@ -40,6 +44,14 @@ export const devApi = (dir = process.env.LOCAL_DATA ?? '.local-data') => {
       const raw = await readBody(req);
       const { status, body } = await route({ method: req.method, path: pathname, body: raw.length ? JSON.parse(raw) : undefined });
       return send(status, 'application/json', JSON.stringify(body));
+    }
+    if (pathname === '/visit' && req.method === 'POST') {
+      const { path, first } = JSON.parse(await readBody(req));
+      const page = countedPage(path, (await store.read()).library);
+      const today = dayOf(new Date());
+      if (page) visits[today] = addVisit(visits[today] ?? emptyDay, page, first);
+      res.writeHead(204);
+      return res.end();
     }
     if (pathname === '/dev-upload' && req.method === 'POST') {
       const form = await new Response(await readBody(req), { headers: { 'content-type': req.headers['content-type'] } }).formData();

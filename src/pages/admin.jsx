@@ -9,6 +9,7 @@ import { getToken, logout } from '../lib/auth';
 import { allTopics, findSurah, historyNotes, orderedProphets } from '../lib/library';
 import titleCase from '../lib/titleCase';
 import styles from '../styles/Reorder.module.css';
+import Stats from './stats';
 
 // Admin pages read through the API, so they always show the latest saved version.
 const WithLibrary = ({ children }) => {
@@ -46,6 +47,7 @@ const NotesTable = () => (
         <Button as={Link} to="/admin/add" color="green">Add</Button>
         <Button as={Link} to="/admin/reorder/prophets">Re-order Prophets</Button>
         <Button as={Link} to="/admin/reorder/history">Re-order History Notes</Button>
+        <Button as={Link} to="/admin/visitors">Visitors</Button>
         <Button color="red" onClick={logout}>Log Out</Button>
       </Segment>
       <Segment inverted>
@@ -170,6 +172,7 @@ export default function Admin() {
       <Route index element={<NotesTable />} />
       <Route path="add" element={<AddNote />} />
       <Route path="edit/:id" element={<EditNote />} />
+      <Route path="visitors" element={<Stats />} />
       <Route path="reorder/history" element={<ReorderHistory />} />
       <Route path="reorder/prophets" element={<ReorderProphets />} />
       <Route path="*" element={<Navigate to="/admin" replace />} />

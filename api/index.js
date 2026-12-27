@@ -2,8 +2,10 @@
 import { createRouter } from './router.js';
 import { createS3Store } from './s3-store.js';
 import { createSite } from './site.js';
+import { createStats } from './stats.js';
 
-const route = createRouter(createS3Store(process.env.CONTENT_BUCKET));
+const stats = createStats(process.env.STATS_BUCKET);
+const route = createRouter(createS3Store(process.env.CONTENT_BUCKET), stats);
 
 const respond = ({ status, body }) => ({
   statusCode: status,
@@ -24,5 +26,5 @@ export const handler = async (event) => {
 };
 
 export const site = createSite({
-  siteBucket: process.env.SITE_BUCKET, contentBucket: process.env.CONTENT_BUCKET, csp: process.env.PAGE_CSP,
+  siteBucket: process.env.SITE_BUCKET, contentBucket: process.env.CONTENT_BUCKET, csp: process.env.PAGE_CSP, stats,
 });

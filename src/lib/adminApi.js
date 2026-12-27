@@ -17,6 +17,7 @@ const call = async (method, path, body) => {
 };
 
 export const getLibrary = () => call('GET', '/library');
+export const getStats = () => call('GET', '/stats');
 export const createNote = (note) => call('POST', '/notes', note);
 export const updateNote = (id, note) => call('PUT', `/notes/${id}`, note);
 export const deleteNote = (id) => call('DELETE', `/notes/${id}`);
